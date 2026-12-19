@@ -1,39 +1,45 @@
-from aiogram.types import ReplyKeyboardMarkup
-from aiogram.utils.keyboard import ReplyKeyboardBuilder, InlineKeyboardMarkup, InlineKeyboardBuilder
+from collections.abc import Iterable
 
-from app.bot.texts import BUTTONS
+from aiogram.filters.callback_data import CallbackData
+from aiogram.types import InlineKeyboardMarkup, ReplyKeyboardMarkup
+from aiogram.utils.keyboard import InlineKeyboardBuilder, ReplyKeyboardBuilder
+
+from app.bot.telegram import Member
+from app.bot.texts import admin, buttons
+from app.catalog import GAME_PRODUCTS, PREMIUM_PRODUCTS
 
 
-def create_button(last_message) -> ReplyKeyboardMarkup:
-    button_list = BUTTONS.get(last_message, BUTTONS["/start"])
+def reply(*labels: str) -> ReplyKeyboardMarkup:
     builder = ReplyKeyboardBuilder()
-    for btn in button_list:
-        builder.button(text=btn)
+    for label in labels:
+        builder.button(text=label)
     builder.adjust(2)
     return builder.as_markup(resize_keyboard=True)
 
-def create_button_exchange():
-    builder = ReplyKeyboardBuilder()
-    builder.button(text="✅ Купить")
-    builder.button(text="❌ Отмена")
-    builder.adjust(2)
-    return builder.as_markup(resize_keyboard=True)
 
-def create_button_verification():
-    builder = ReplyKeyboardBuilder()
-    builder.button(text="✅ Подтвердить")
-    builder.button(text="❌ Отмена")
-    builder.adjust(2)
-    return builder.as_markup(resize_keyboard=True)
+MAIN_MENU = reply(buttons.CATALOG, buttons.BALANCE)
+BALANCE = reply(buttons.CATALOG, buttons.BACK)
+CATALOG = reply(buttons.GAME_STORE, buttons.PREMIUM, buttons.EXCHANGE, buttons.BACK)
+GAME_STORE = reply(*GAME_PRODUCTS, buttons.TO_CATALOG)
+PREMIUM = reply(*PREMIUM_PRODUCTS, buttons.TO_CATALOG)
+EXCHANGE = reply(*buttons.CURRENCIES, buttons.TO_CATALOG)
+CHECKOUT = reply(buttons.BUY, buttons.CANCEL)
+CANCEL = reply(buttons.CANCEL)
 
-def create_users_keyboard(users: list[tuple[int, str]]) -> InlineKeyboardMarkup:
+ADMIN_PANEL = reply(buttons.CREDIT, buttons.ORDERS, buttons.TO_MENU)
+CONFIRM_CREDIT = reply(buttons.CONFIRM, buttons.CANCEL)
+
+
+class CreditUser(CallbackData, prefix="credit_user"):
+    telegram_id: int
+
+
+def members(users: Iterable[Member]) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-
-    for telegram_id, button_text in users:
+    for user in users:
         builder.button(
-            text=button_text,
-            callback_data=f"credit_user:{telegram_id}",
+            text=admin.member_button(user),
+            callback_data=CreditUser(telegram_id=user.telegram_id),
         )
-
     builder.adjust(1)
     return builder.as_markup()

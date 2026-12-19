@@ -5,27 +5,31 @@ import sys
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import SimpleEventIsolation
 
-from app.bot.middelwares import DatabaseMiddleware
-from app.bot.user import router as user_router
-from app.bot.admin import router as admin_router
+from app.bot import admin, user
 from app.core.config import get_settings
-from app.models.base import Base
-from app.db.sessions import engine
-settings = get_settings()
+from app.db.sessions import init_database
+from app.repositories.user import UserRepository
+from app.services.admin import AdminService
+from app.services.user import UserService
 
-async def main():
-    Base.metadata.create_all(bind=engine)
-    bot = Bot(token=settings.TOKEN)
-    dp = Dispatcher(
+
+def create_dispatcher(admin_id: int, users: UserRepository) -> Dispatcher:
+    dispatcher = Dispatcher(
         events_isolation=SimpleEventIsolation(),
+        user_service=UserService(users),
+        admin_service=AdminService(users),
+        admin_id=admin_id,
     )
-    user_router.message.middleware(DatabaseMiddleware())
-    admin_router.message.middleware(DatabaseMiddleware())
-    admin_router.callback_query.middleware(DatabaseMiddleware())
-    dp.include_router(admin_router)
-    dp.include_router(user_router)
-    await dp.start_polling(bot)
+    dispatcher.include_router(admin.create_router(admin_id))
+    dispatcher.include_router(user.create_router())
+    return dispatcher
 
+
+async def main() -> None:
+    settings = get_settings()
+    sessions = init_database(settings.DATABASE_URL)
+    dispatcher = create_dispatcher(settings.ADMIN_ID, UserRepository(sessions))
+    await dispatcher.start_polling(Bot(token=settings.TOKEN))
 
 
 if __name__ == "__main__":

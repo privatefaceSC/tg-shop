@@ -1,65 +1,67 @@
-from sqlalchemy.orm import Session
+from dataclasses import dataclass
+from enum import Enum, auto
 
+from app.catalog import MIN_EXCHANGE, PRICES, SNOWFLAKES_PER_UNIT, Currency
 from app.repositories.user import UserRepository
 
 
+@dataclass(frozen=True)
+class Purchase:
+    product: str
+    price: int
+    balance: int
 
-class UserServices:
-    def __init__(self, db: Session):
-        self.user_repository = UserRepository(db)
 
-    def register_user(self, telegram_id: int) -> None:
-        if self.user_repository.get_by_user(telegram_id=telegram_id):
-            return
-        self.user_repository.add(telegram_id)
-        self.user_repository.commit()
+@dataclass(frozen=True)
+class Exchange:
+    currency: Currency
+    price: int
+    amount: int
 
-    def examination_user(self, telegram_id: int) -> bool:
-        user = self.user_repository.get_by_user(telegram_id=telegram_id)
-        if not user:
+
+type Order = Purchase | Exchange
+
+
+class ExchangeError(Enum):
+    USER_NOT_FOUND = auto()
+    BELOW_MINIMUM = auto()
+    INSUFFICIENT_BALANCE = auto()
+    INCOMPLETE_UNIT = auto()
+
+
+class UserService:
+    def __init__(self, users: UserRepository) -> None:
+        self.users = users
+
+    def register(self, telegram_id: int) -> None:
+        self.users.register(telegram_id)
+
+    def get_balance(self, telegram_id: int) -> int | None:
+        return self.users.get_balance(telegram_id)
+
+    def prepare_purchase(self, telegram_id: int, product: str) -> Purchase | None:
+        balance = self.users.get_balance(telegram_id)
+        if balance is None:
+            return None
+        return Purchase(product=product, price=PRICES[product], balance=balance)
+
+    def prepare_exchange(
+        self, telegram_id: int, currency: Currency, price: int
+    ) -> Exchange | ExchangeError:
+        balance = self.users.get_balance(telegram_id)
+        if balance is None:
+            return ExchangeError.USER_NOT_FOUND
+        if price < MIN_EXCHANGE:
+            return ExchangeError.BELOW_MINIMUM
+        if price > balance:
+            return ExchangeError.INSUFFICIENT_BALANCE
+
+        amount, remainder = divmod(price, SNOWFLAKES_PER_UNIT[currency])
+        if remainder:
+            return ExchangeError.INCOMPLETE_UNIT
+        return Exchange(currency=currency, price=price, amount=amount)
+
+    def pay(self, telegram_id: int, order: Order) -> bool:
+        if order.price <= 0:
             return False
-        return True
-
-    def examination_exchange(self, telegram_id: int, exchange_price: int, name_product: str) -> str | None:
-        user = self.user_repository.get_by_user(telegram_id=telegram_id)
-        if user is None:
-            return "❌ Пользователь не найден. Отправьте /start."
-
-        if exchange_price < 500:
-            return ("❌ Минимальная сумма обмена 500❄️\n\n"
-                             "Введи сумму от 500 баллов.")
-        elif user.balance < exchange_price:
-            return "❌ Недостаточно средств"
-        elif name_product == "⭐️ Telegram Stars" and exchange_price % 2 != 0:
-            return (
-                "❌ Для обмена на звёзды введи чётное количество снежинок.\n"
-                "Например: 500, 502 или 504."
-            )
-        else:
-            return None
-
-    def conversion(self, exchange_price, name_product) -> int:
-
-        if name_product == "⭐️ Telegram Stars":
-            return exchange_price // 2
-        else:
-            return exchange_price
-
-    def pay(self, telegram_id: int, price: int) -> bool:
-        if self.user_repository.reduce_balance(
-            telegram_id=telegram_id,
-            amount=price,
-        ):
-            self.user_repository.commit()
-            return True
-        return False
-
-    def view_balance(self, telegram_id: int) -> int | None:
-        user = self.user_repository.get_by_user(telegram_id=telegram_id)
-        if user is None:
-            return None
-        return user.balance
-
-
-    def get_all_telegram_ids(self) -> list[int]:
-        return self.user_repository.get_all_telegram_ids()
+        return self.users.reduce_balance(telegram_id, order.price)
